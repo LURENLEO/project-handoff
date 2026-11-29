@@ -1,36 +1,40 @@
-# 保存交接
+# 保存交接指南
 
-先定位实际项目根、当前工作线与 store。Git 需用工作区根，多个仓库分别保存并在 project/collaboration 互相登记。
-先读当前适用规则；`inspect` 只读扫描当前状态，返回代码指纹、明确工作线的历史和未发布事务。
+## 1. 选择保存方式
 
-摩擦选择：作业中途的轻量保存用 `quick --note "<一句话>"`，语义域如实 unknown；正式交接用 `draft --out <draft.json>` 生成骨架（机械事实已预填，语义域是 TODO 占位），补齐后 `save --context <draft.json>`。含 `draft_template` 来源或 TODO statement 的 context 会被 save 以码 2 拒绝并列出未完成域。quick 之后再做正式 save 时，语义 ID 从上一个 state.json 恢复维护。
+| 方式 | 适用场景 | 命令 |
+|---|---|---|
+| **内联一条命令（推荐）** | 90% 的日常换对话 / 换 Agent | `save --root <project> --goal "..." --in-progress "..." --pitfall "..." --next "..."` |
+| **紧凑 JSON（stdin 或文件）** | 多任务、多决策、带详细验收标准 | `save --root <project> --context -`（参考 [context.compact.example.json](../assets/context.compact.example.json)） |
+| **极速存档 `quick`** | 临时打个检查点、来不及整理语义 | `quick --root <project> --note "<一句话现状>"` |
+| **先生成草稿 `draft`** | 想查看继承的旧项后再逐项编辑 | `draft --root <project>` → 编辑 `.handoff/.drafts/context.draft.json` → `save --context <path>` |
 
-```text
-python <skill>/scripts/handoff.py inspect --root <project> --stream <stream>
-python <skill>/scripts/handoff.py save --root <project> --context <context.json> --stream <stream>
-```
+### 模式选择：`session`（默认） vs `full`
 
-默认 stream 为 `default`。已有多条工作线且无法确定本次归属时才澄清，不按时间猜最新包。自定义存储需每次传 `--store`。
+* **`--mode session`（默认）**：适合同机换对话、换 Agent。仅捕获 Git 元数据、完整 index 元数据、脏文件/未跟踪文件字节及 `git diff --stat` / diff 预览，速度在亚秒级、磁盘占用极小。`portability` 为 `local_only`。
+* **`--mode full`**：适合跨机器迁移（`export` / `restore`）或保留三层 Git 完整原始字节镜像。使用 `git cat-file --batch` 批处理采集，并通过 `<store>/objects/` 跨快照去重。
 
-从当前可见对话产出 [context schema](../assets/context.schema.json) 所定义的 JSON，参考 [示例](../assets/context.example.json) 的字段形状。
-在持久化输入 JSON 前先移除凭据和高风险内容。脚本只保证自己写出的草稿经过过滤，不能追溯清除调用方已写下的原始秘密。
-建议将输入放在 store 外的允许临时位置，避免语义文件改变项目指纹。
+## 2. 高信噪比交接写法（最影响下一位接手质量）
 
-每个域有 coverage 与原因。`complete` 的空数组表示已确认没有，不可访问应为 `unknown`。
-语义审阅对应的 `inspect.code_fingerprint` 写入 `observed_fingerprint`。无法核对则用 null，结果将有条件。
-当前 context 是完整语义状态，不是增量：从上一个 `state.json` 继续维护稳定任务/约束/决策/缺口 ID，加入新事实和 `superseded_by`、`resolved`，不要删除旧 ID。
-最新失败、未做验证、半成品函数、下一处修改与失败分支都要保留。过去 passed 的证据保留结果；脚本另算 freshness。
+填语义时优先写**无法从代码一眼看出来的隐性工作记忆**：
+1. **`--in-progress`**：精确到 `文件:函数/行号` 和半成品状态（如 `auth/middleware.py:84 仍在吞掉 TokenExpiredError`）。
+2. **`--pitfall`**：试过但行不通的方案、踩过的环境/依赖坑，避免下个会话白跑一圈。
+3. **`--decision`**：为什么选方案 A 而不选 B（附简短理由）。
+4. **`--constraint`**：用户反复强调不能改的接口、兼容边界或文件。
+5. **`--next` + `--verify`**：下一步直接要做什么、跑什么命令验证、当前测试是 `passed` / `failed` / `not_run`。
 
-事实来源可以是可见用户请求短摘录加本地定位，不编造消息 ID。只写简明理由、可见观察，不写内部推理。
-规则、依赖锁文件、环境安装方式、多个仓库、外部动作检查方法应明确登记。文件型附件需放在范围内或显式纳入；只有 URL、不可获取附件或外部系统状态写入 gaps。
+机械信息（项目根名、分支/HEAD、最近提交、修改文件列表、`diff --stat`、Python/OS 环境、`AGENTS.md`/`CLAUDE.md`/`GEMINI.md`）均由脚本自动采集，无需手动重复抄写。
 
-`--include-ignored <相对文件>` 可重复使用，仅纳入明确选中的 ignored 文件；不传目录，不扫描 home。
-默认每文件 64 MiB、载荷合计 512 MiB；`--max-file <字节>` 可调低上限。超大 tracked 文件也会明确排除并阻止完整恢复声明。
-默认排除凭据文件、缓存/构建/依赖目录和 store 自身；已跟踪普通源码即使在构建目录也采集。默认未跟踪 ignored 文件不属于声明源码范围。
-secret 过滤：字面凭据形状排除字节；键名形状赋值记 `secret_suspicious` 并保留字节待审。误报可用 `<store>/redact.json` 配置：`{"allow_globs": ["tests/fixtures/*"], "strict": false}`。
+## 3. 连续性与多工作线
 
-保存不修改 `.gitignore` 或 AGENTS.md；可建议用户忽略 `.handoff/`。发布链为 staging → 校验 → snapshot 重命名 → CURRENT 原子替换。
-CURRENT 更新前失败旧包仍有效；更新后发生故障时新 CURRENT 仍需核验，不根据命令失败就认定新快照不存在。
-写锁仅协调本工具；不自动按超时删除锁。失败草稿/孤立包处理见 recovery。
+* 使用**紧凑格式或内联参数**连续多次 `save` 时，脚本会自动继承上一快照中未解决的 `constraints`、`work_items`、`decisions`（含 `pitfalls`）与 `gaps` 的稳定 ID，不会报连续性冲突。如需开启全新任务线，可切新 `--stream <name>` 或显式加 `--reset-history`。
+* 使用 **1.x 完整 18 域格式**（[context.schema.json](../assets/context.schema.json) / [context.example.json](../assets/context.example.json)）时，仍执行严格的 ID 连续性与字段校验。
+* 默认 `draft` 写入 `<store>/.drafts/context.draft.json`（自动被采集排除，不会污染项目目录或导致 `observed_fingerprint` 不一致）。含 `TODO:` 或 `draft_template` 的未填草稿会被 `save` 以退出码 2 拒绝。
 
-返回后检查三类结果、排除影响与语义指纹。若准备删除原工作区，先 export source，并在隔离空目录完成 restore 验证。
+## 4. 排除、脱敏与 Git 忽略
+
+* 默认排除常见依赖/缓存目录（`node_modules`、`__pycache__`、`.venv`、`dist`、`build` 等）与 `.handoff/` 自身。
+* `.env.example` / `.env.sample` / `.env.template` 不再按文件名误杀，但文件内容仍会扫描字面密钥。
+* 字面凭据（私钥块、`sk-...`、`ghp_...`、`AKIA...`、URL 内嵌账密）会被排除；普通代码赋值形状（`api_key = config[...]`）仅记 `secret_suspicious` 审阅缺口，不破坏 `readiness` 或 `portability`，也不篡改语义文本。
+* 需放行特定测试文件（如 `tests/fixtures/*.pem`）时，在 `.handoff/redact.json` 配置：`{"allow_globs": ["tests/fixtures/*.pem"], "strict": false}`。
+* 如不想在 `git status` 中看到 `.handoff/` 且不想修改仓库 tracked 的 `.gitignore`，可把 `.handoff/` 加入本机 `.git/info/exclude`。

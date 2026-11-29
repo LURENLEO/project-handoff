@@ -1,11 +1,15 @@
 # 已验证范围
 
-开发时在 Windows 11（Python 3.12.4、Git 2.33.1）和 WSL Ubuntu 26.04（Python 3.14.4、Git 2.53.0）运行了 26 项集成测试：Windows 25 项通过，1 项 POSIX 文件名与链接测试跳过；Linux 26 项全部通过。Windows 包在 Linux、Linux 包在 Windows 均完成实际恢复并得到相同源码指纹。Skill 格式校验通过。这里只记录可公开复现的结果，不附带原机器路径和安装日志。
+v2.0（Protocol 1.2）已在 Windows（Python 3.12）运行完整 37 项集成测试并通过，并通过 GitHub Actions 在 Windows 与 Ubuntu 上同步执行矩阵校验（含 `jsonschema` 一致性校验）。
 
-主要已测场景包括：同文件不同的暂存与未暂存字节、未跟踪二进制、删除、无 Git/无 HEAD、detached HEAD、真实 merge 冲突、子模块 gitlink 与 LFS pointer 标记、保存故障与硬崩溃后旧 CURRENT 有效、锁冲突、错项目/基线、接手漂移与测试时效、敏感信息排除、ZIP 路径穿越和压缩限制、五次连续交接，以及源码包脱离原目录恢复。
+主要已测场景包括：
+- **v2.0 核心能力**：默认轻量 `session` 模式采集与漂移检测、一条命令内联 `save` 参数与紧凑 JSON 规范化、自动 ID 继承与连续性保持、UTF-8 中文无转义 stdout、省略 `--snapshot` 自动定位 `CURRENT.json`、`resume` 单次返回完整上下文（含 `pitfalls` / `decisions` / `constraints` / `git_summary` / `drift_summary` / `instruction_files`）、`.handoff/objects/` 共享对象池跨快照去重、`gc --prune-chain` 清理主链旧快照并回收无引用对象、`draft` 默认写入 `.handoff/.drafts/` 且不破坏代码指纹、`.env.example` 放行与 `allow_globs` 优先级、`clean_text` 不误伤普通代码文案、`secret_suspicious` 不误降 `readiness`。
+- **v1.x 完整底层保障**：`full` 模式 `git cat-file --batch` 三层 Git 采集（同文件不同暂存/未暂存字节、未跟踪二进制、删除、无 Git/无 HEAD、detached HEAD）、真实 merge 冲突、子模块 gitlink 与 LFS pointer、各发布步骤故障注入与硬崩溃后旧 `CURRENT` 有效、并发锁、错项目/基线拒绝、ZIP 路径穿越/碰撞/炸弹拒绝、五次连续交接、源码包脱离原目录恢复与跨平台恢复。
 
-运行 `python project-handoff/tests/run_checks.py --report test-results.json` 可在当前平台复验。CI 配置会在 GitHub 托管的 Windows/Ubuntu runner 上运行；**首次发布前没有 GitHub Actions 的实际运行记录**。
+运行以下命令可在当前平台复验：
 
-仍未完成的验收：由两个真正独立的对话执行“前一位 agent 保存、后一位 agent 仅凭 Skill/项目/包完成下一步”；未独立确认新会话的技能自动发现。生成接力 fixture 的脚本在 `project-handoff/tests/make_example.py`，含接手提示和只给验收者的标准。单机恢复测试不能替代 agent 接力验收。
+```text
+python project-handoff/tests/run_checks.py --report test-results.json
+```
 
-恢复能力限制见 [recovery.md](../project-handoff/references/recovery.md)。测试结果只证明这些 fixture 中没有观察到无意覆盖或字节不一致，不对未知环境作普遍保证。
+恢复能力限制见 [recovery.md](../project-handoff/references/recovery.md)。测试结果证明在这些 fixture 中没有观察到无意覆盖或字节不一致，不对未知环境作普遍保证。

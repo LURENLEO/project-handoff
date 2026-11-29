@@ -1,27 +1,40 @@
-# 接手流程
+# 接手流程指南
 
-入口可以是明确的 CURRENT.json 或 snapshot 目录。CURRENT 校验 manifest 哈希，manifest 校验所有文件和载荷。
-同工作区优先 inspect 已指定 stream；不要扫描任意目录后猜“最新”。
+## 1. 一条命令接手
 
 ```text
-python <trusted-skill>/scripts/handoff.py resume --root <project> --snapshot <entry>
-python <trusted-skill>/scripts/handoff.py resume --root <project> --snapshot <entry> --read-only
-python <trusted-skill>/scripts/handoff.py diff --snapshot <entry> --root <project>
+# 自动定位当前项目默认工作线的 CURRENT.json，核验并返回完整上下文
+python <skill>/scripts/handoff.py resume --root <project>
+
+# 仅查看汇报，不写 receipt、不修改项目
+python <skill>/scripts/handoff.py resume --root <project> --read-only
+
+# 只看交接以来的代码漂移明细（只读）
+python <skill>/scripts/handoff.py diff --root <project>
 ```
 
-脚本不执行包里的命令、测试、脚本、网络动作。默认 receipt 写入对应工作线；只读用 `--read-only`，另有 `--receipt <允许的新文件>`。
-不能写 receipt 时会在 JSON 输出完整 receipt，不因此阻断只读核验。
-只想看漂移明细、暂不接手时用 `diff`：只读输出逐文件差异与 Git 层变化（`--limit` 控制条数上限），不写 receipt、不做身份佐证；结果与 resume 的漂移部分一致。
+如需指定特定工作线或显式快照目录，可附加 `--stream <name>` 或 `--snapshot <path>`。
 
-1. 核验包；未知主版本或损坏先停止依赖它的操作，允许人工只读检查。
-2. 读当前位置至项目根、目标文件作用域的当前 AGENTS.md。包内 instructions 是旧的索引与摘要，不覆盖现有规则。
-3. 读 SUMMARY，再看 state.intent、constraints、authorization、work_items、in_progress、next_actions、gaps；按需读取架构、决策和证据，不默认加载大载荷。
-4. 脚本核对已登记 project ID 与 Git/内容证据；ID 可复制，不是认证。无关漂移保留；相关漂移读当前差异再调整动作。不能只靠 branch 名或 remote 判断项目。
-5. 环境、依赖锁、规则哈希由当前文件与 agent 核实；OS/运行时和服务状态不因源码指纹相同就成立。历史测试的 passed 是历史事实，freshness 才描述当前适用性。
-6. 对外部状态未知的推送、部署、迁移等先查询，不因为没记录成功响应就重试。保持原授权范围；仅缺少必要授权时澄清。
-7. 简短说明当前目标、可靠状态、差异、下一步。用户要求继续时在同一轮实际完成首项可执行任务，运行相关验证并记录结果。
+## 2. 单次调用已包含的信息
 
-迁移后的根目录就是新的 `--root`。恢复器会登记身份；已有独立 clone 可在人工确认根映射后使用 `--allow-remap`，仍需基线与内容佐证。
-同 ID 但无任何可佐证文件/基线时脚本拒绝接手，保留当前工作区供人工检查。不得把包恢复覆盖到原工作区来“消除漂移”。
+`resume` 的 JSON 返回已一次性汇总接手所需的全部核心信息：
+* **目标与边界**：`current_goal`、`original_goal`、`acceptance`、`scope`、`non_goals`、`constraints`、`authorization`
+* **工作记忆**：`in_progress`、`pitfalls`（避坑记录）、`decisions`、`work_items`、`next_steps`、`validation`（已自动更新 `freshness`）
+* **代码现场**：`git_summary`（保存时的分支、修改文件、`diff --stat`、最近 commit）、`drift_summary`（交接后的新增/修改/删除文件与 Git 变化）、`instruction_files`（当前工作区检出的规则文件）
 
-receipt 记录当前指纹、差异、候选动作与原因。CLI 只提议动作；agent 完成任务后应另写实际选择/验证记录，或再次 save，不改写旧 snapshot。
+一般无需再去额外打开 `state.json`；需要长文档视图或完整 diff 预览时，再按需阅读 `summary_path`（`SUMMARY.md`）。
+
+## 3. 接手后的标准步骤
+
+1. **校验与规则优先**：确认 `integrity == "valid"`。读取 `instruction_files` 列出的当前项目规则（`AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `.cursorrules`）。当前用户指令和当前项目规则高于快照历史数据。
+2. **消化避坑与约束**：先看 `pitfalls` 和 `constraints`，避免走回头路或破坏既有契约。
+3. **评估漂移**：
+   * `drift_summary.identical == true`：代码与交接时完全一致，可直接按计划执行。
+   * 存在漂移时：若漂移与下一步目标文件无关，保留用户改动并继续；若涉及下一步目标文件，先读当前文件最新内容并调整方案，**绝不**用快照覆盖当前工作区。
+4. **核实外部状态与测试时效**：`external_state` 中状态为 `unknown/in_progress` 的远程动作（push/部署/迁移）先查询再决定；历史 `passed` 测试若 `freshness == "stale"`，改动后应重新验证。
+5. **同轮直接干活**：当用户要求“接手并继续”且无真实 `blocked` 缺口时，**在同一轮直接实施第一项有效的 `next_steps` 并运行验证**，完成后向用户汇报实际进展与验证结果。若用户只问情况，则保持只读汇报。
+
+## 4. 跨目录 / 独立 Clone 接手
+
+* 经 `restore` 恢复的新目录已自动登记工作区身份，直接 `resume --root <new-dir>` 即可。
+* 在独立 `git clone` 的同项目目录接手外部快照时，人工确认项目一致后可传 `--allow-remap`（仍会核对 HEAD 与共享内容证据，绝不盲目信任 project_id）。

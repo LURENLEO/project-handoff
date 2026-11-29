@@ -4,17 +4,26 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-VERSION = "1.0.0"
-TOOL_VERSION = "1.1.0"
+VERSION = "1.2.0"
+TOOL_VERSION = "2.0.0"
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 512 * 1024 * 1024
 MAX_FILES = 20000
-# Gap kinds that ask for review but do not by themselves reduce restore capability.
+# Gap kinds that ask for review but do not by themselves reduce readiness or restore capability.
 REVIEW_GAPS = {"secret_suspicious", "secret_allowlisted"}
+INSTRUCTION_FILES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".github/copilot-instructions.md",
+)
 
 
 class HandoffError(Exception):
@@ -144,3 +153,23 @@ def result(operation, **kwargs):
                  warnings=[], gaps=[], next_steps=[])
     value.update(kwargs)
     return value
+
+
+def find_store_dir(path):
+    """Locate the enclosing handoff store directory (containing config.json or objects/)."""
+    current = Path(path).absolute()
+    for candidate in (current, *current.parents[:6]):
+        if (candidate / "config.json").is_file() or (candidate / "objects").is_dir():
+            return no_links(candidate)
+    return None
+
+
+def configure_stdio():
+    """Ensure UTF-8 output on Windows consoles when printing non-ASCII JSON/Markdown."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass

@@ -1,38 +1,41 @@
-# 协议 1.1
+# 协议 1.2（Tool v2.0）
 
-JSON Schema 为 [context](../assets/context.schema.json)、[state](../assets/state.schema.json)、[manifest](../assets/manifest.schema.json)。运行时用显式类型、引用和语义检查，无 jsonschema 依赖。
-顶层 context/state 有 `coverage` 字典，覆盖设计中的全部 18 个信息域。intent 是对象，其余是事实数组。
-所有事实带唯一 id、statement、source.kind/ref、observed_at、confidence。可添加文件/符号、原因、替代方案、重开条件等字段；未知可选字段保留。
-不宣称 schema 可以证明模型语义完整。verified 任务必须引用 passed 记录；证据时效另行比较，不把过去真实成功改写为失败。
-1.1 新增：`quick`（低摩擦保存，语义 coverage 如实 unknown）、`draft`（生成机械事实骨架 + TODO 占位；含 `draft_template` 来源或 TODO statement 的事实被 save 拒绝）、`diff`（只读漂移明细，不写 receipt）、`gc`（清理链外快照与 staging；CURRENT 祖先链与 receipts 永不删除）、`report`（由 state.json 确定性渲染人可读文档）、`doctor`（环境与存储自检）。包格式与 1.0 兼容；缺口新增 `secret_suspicious`/`secret_allowlisted` review 类别。
+JSON Schema 位于 [context.schema.json](../assets/context.schema.json)、[state.schema.json](../assets/state.schema.json)、[manifest.schema.json](../assets/manifest.schema.json)。紧凑输入示例见 [context.compact.example.json](../assets/context.compact.example.json)。运行时使用零依赖显式校验，支持 1.0/1.1/1.2 全部 1.x 快照向后读取。
 
-| 维度 | 取值 | 解释 |
+## 核心演进（1.2 / v2.0）
+
+* **双采集模式**：`--mode session`（默认，快速轻量本地会话交接，仅捕获未提交/脏文件 + 完整 index 元数据 + 自动 Git 摘要）与 `--mode full`（三层完整字节镜像，使用 `git cat-file --batch` 批处理读取，支持跨机 `export` / `restore`）。
+* **共享内容寻址对象池**：本地存储将 payload 写入 `<store>/objects/<ab>/<sha256>`（`payload_storage: "shared"`），跨快照、跨工作线自动去重；独立导出的 ZIP 仍内联打包为 `payload/<sha256>`（`payload_storage: "inline"`）以保证自包含。
+* **紧凑语义输入与内联参数**：`save` 支持 `--goal / --done / --in-progress / --decision / --pitfall / --constraint / --next / --verify` 内联参数及紧凑 JSON（含 `--context -` stdin），脚本自动规范化为完整 `state.json` 并维护连续 ID。同时完整保留 1.0 18 域严格输入格式。
+* **自动入口解析与 UTF-8 输出**：`resume` / `diff` / `verify` / `report` / `export` 省略 `--snapshot` 时自动解析当前工作线 `CURRENT.json`；CLI stdout 固定输出单个 UTF-8 JSON（`ensure_ascii=False`），人类可读例外仍仅限 `--help` 与 `report --stdout`。
+* **精准状态维度**：审阅型缺口（`secret_suspicious`、`secret_allowlisted`）保留在 `gaps` 供审查，但不再误伤 `readiness` 或 `portability`。
+
+## 三个独立结果维度
+
+| 维度 | 取值 | 含义 |
 |---|---|---|
-| integrity | valid / invalid / not_checked | 哈希、版本、引用和文件完整性；不是签名 |
-| readiness | ready / conditional / blocked / not_applicable | 已声明下一步的接续条件；agent 仍需判断当前授权与前提。辅助命令（draft/diff/gc/report/doctor）不产生接续声明，返回 not_applicable |
-| portability | local_only / portable_with_prerequisites / self_contained | 声明源码/材料的携带能力，不含系统环境和外部服务 |
+| `integrity` | `valid` / `invalid` / `not_checked` | manifest、文件、共享对象与 Git OID 哈希链完整性（不是来源签名） |
+| `readiness` | `ready` / `conditional` / `blocked` / `not_applicable` | 声明的下一步是否具备接续条件；辅助命令返回 `not_applicable` |
+| `portability` | `local_only` / `portable_with_prerequisites` / `self_contained` | 声明源码/材料的跨机携带能力（`session` 模式恒为 `local_only`） |
 
-secret 过滤分三级：字面凭据形状（私钥块、token 字面量、URL 内嵌凭据等）排除原始字节并阻止完整恢复；仅键名形状的赋值（如 `api_key = config[...]`）记为 `secret_suspicious`，保留字节、要求审阅，不单独降低 portability；`<store>/redact.json` 的 `allow_globs` 显式放行的路径记为 `secret_allowlisted`，`strict: true` 时键名命中也排除。启发式不是穷尽检测；不要主动纳入高风险材料。
+## 凭据过滤三级策略
 
-save 完整捕获声明范围，源对象在 payload 按 SHA-256 去重；HEAD commit/tree/blob 与 index blob 另以 Git OID 关联。
-工作树记录原始字节/删除/链接，index 记录模式、OID 与 stage；恢复不依赖补丁，也不调用 textconv、外部 diff 或网络 fetch。
-Git 原始 index 文件只记录哈希供捕获一致性检查，恢复重建逻辑条目，保留 HEAD/index/worktree 语义而不承诺 index 缓存字节相同。
+1. **字面凭据形状**（私钥块、`sk-...`/`ghp_...`/`AKIA...`、URL 内嵌账密、`Bearer <12+ token>`、查询串密钥）：从源载荷排除字节，并在语义文本/stdout 中脱敏为 `[REDACTED]`。
+2. **赋值形状代码**（如 `api_key = config[...]`）：源字节保留并记 `secret_suspicious` 待审，**不降低** `readiness` 或 `portability`，也**不改写**语义文本。
+3. **显式放行与严格模式**：`<store>/redact.json` 支持 `allow_globs`（优先于高危文件名检查，命中记 `secret_allowlisted`）与 `strict: true`（将赋值形状也视为排除项）。`.env.example` / `.env.sample` / `.env.template` 默认不按文件名排除，仍做字面凭据内容扫描。
 
-manifest 不自哈希；CURRENT 存 manifest SHA-256；manifest.files 存其他文件哈希与大小；独立 ZIP 的 EXPORT.json 存 manifest SHA-256。
-主版本不支持返回 7；未知必需能力拒绝。次版本可选字段保留。迁移生成新包，不修改原包。
-路径为逻辑相对路径；禁止绝对路径、..、设备名、大小写碰撞。非 UTF-8 Git 名称保存可逆 base64 排除条目，第一版不能恢复此类文件。
+## 哈希链与退出码
 
-机器 stdout 为单个 JSON：operation/outcome/integrity/readiness/portability/snapshot_path/warnings/gaps/next_steps，再加各模式具体字段。人类可读例外只有两个：`--help` 与 `report --stdout`。
+* 校验链：`CURRENT.json` → `manifest.json` SHA-256 → `manifest.files` 逐文件 SHA-256 + `manifest.objects` 共享对象 SHA-256 → Git 对象 OID 独立重哈希。
+* 限制：单快照最多 20,000 文件、总计 512 MiB、单文件 64 MiB、ZIP 压缩比上限 1000:1。
 
 | 退出码 | 含义 |
 |---|---|
-| 0 | 操作完成；readiness 仍可能 conditional/blocked |
-| 1 | 未预期的内部错误；stdout 仍输出单个 JSON |
-| 2 | 参数或 context schema 不合法 |
-| 3 | 包损坏、引用断裂、导入路径/压缩限制失败 |
-| 4 | 身份、基线或恢复前提不满足 |
-| 5 | 锁冲突或三次捕获均不稳定 |
-| 6 | IO/权限/故障注入错误 |
-| 7 | 不支持版本或平台能力 |
-
-文件总量/单文件/压缩比限制：20,000 文件、512 MiB、64 MiB、1000:1。达到限制明确失败，不静默截断。
+| `0` | 操作完成（`readiness` 仍可能为 `conditional`/`blocked`） |
+| `1` | 未预期的内部错误（stdout 仍保持单 JSON 契约） |
+| `2` | 参数或 context schema 不合法 / 草稿含未替换 TODO |
+| `3` | 包损坏、对象缺失、哈希/引用断裂、导入路径或压缩限制失败 |
+| `4` | 身份、基线、模式或恢复前提不满足（如对 `session` 快照调用 `export`） |
+| `5` | 锁冲突或三轮双读采集均不稳定 |
+| `6` | IO / 权限 / 故障注入错误 |
+| `7` | 不支持的主版本或平台能力 |

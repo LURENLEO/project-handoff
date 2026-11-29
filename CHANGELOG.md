@@ -1,5 +1,33 @@
 # Changelog
 
+## v2.0.0 (2026-11-29)
+
+Protocol 1.2 (backward-compatible with 1.0/1.1 packages). Major overhaul of Agent Skill ergonomics, capture performance, and storage architecture.
+
+**Added**
+
+- **Two capture modes (`--mode session|full`)**: `save` and `quick` now default to fast, lightweight `session` mode (captures Git metadata, full index metadata, dirty/staged/untracked files, and live Git summaries in sub-second time without duplicating untouched repo bytes). Pass `--mode full` for byte-exact cross-machine snapshots and `export`/`restore`.
+- **One-command ergonomic `save` & compact context**: `save` accepts inline CLI flags (`--goal`, `--done`, `--in-progress`, `--decision`, `--pitfall`, `--constraint`, `--auth`, `--next`, `--verify`, `--verify-status`, `--gap`), compact JSON files (`assets/context.compact.example.json`), or `--context -` stdin — automatically expanding into canonical `state.json` while preserving prior stable IDs across sessions.
+- **First-class Pitfalls / Dead Ends**: `--pitfall` / `pitfalls` records failed approaches so receiving agents never repeat dead ends, highlighted in `SUMMARY.md`, `report`, and `resume`.
+- **Automatic workspace & Git context**: every snapshot now automatically collects `changed_files` (staged/unstaged/untracked/deleted/conflicted), `diff_stat`, bounded redacted `diff_preview`, `recent_commits`, and detected project instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`, `.agents/rules/*.md`).
+- **Store-level shared object pool (`.handoff/objects/<ab>/<sha256>`)**: local snapshots deduplicate blobs across snapshots and streams (`payload_storage: "shared"`), while `export` still writes fully self-contained inline ZIP archives (`payload_storage: "inline"`).
+- **Real chain & object GC (`gc --prune-chain`)**: `gc` can now safely prune older ancestors on the main `CURRENT` chain while always protecting `CURRENT`, and sweeps unreferenced blobs from `.handoff/objects/`.
+- **Auto-resolved entry points**: `--root` defaults to `.` and `--snapshot` defaults to the active stream's `CURRENT.json` across `resume`, `diff`, `verify`, `report`, and `export` (eliminating Windows-broken `*` globs and extra `inspect` round trips).
+- **Complete single-call `resume` & unified Markdown rendering**: `resume` returns `constraints`, `authorization`, `work_items`, `in_progress`, `decisions`, `pitfalls`, `next_steps`, `validation`, `git_summary`, `drift_summary`, and `instruction_files` in one call. `SUMMARY.md` now renders clean Markdown (sharing the renderer with `report --lang auto|zh|en --portable`).
+- **Multi-host `doctor`**: detects Antigravity, Claude Code, Codex, Cursor, Windsurf, ZCode, project rule files, `.handoff/` Git-ignore status (recommending `.git/info/exclude`), and store disk usage stats.
+
+**Changed & Fixed**
+
+- **50x+ faster `full` Git capture**: replaced per-object `git cat-file` subprocess spawns (2×N) with batched `git cat-file --batch-check` + `git cat-file --batch` (2 subprocesses total).
+- **UTF-8 CLI stdout**: switched `handoff.py` JSON output to `ensure_ascii=False` with `reconfigure(encoding="utf-8")` so CJK text is readable and avoids 3–6× LLM token inflation.
+- **Fixed `draft` self-inflicted fingerprint mismatch**: `draft` now defaults to `.handoff/.drafts/context.draft.json` (excluded from capture), inherits prior snapshot entries/IDs, defaults to `--format compact`, and scaffolds complete subfields in `--format full`.
+- **Fixed redaction false positives & alert fatigue**:
+  - `.env.example` / `.env.sample` / `.env.template` are no longer excluded by filename (content still scanned for literal secrets).
+  - `redact.json` `allow_globs` now applies before `sensitive_path()` so test fixtures like `tests/fixtures/*.pem` can be allowlisted.
+  - `clean_text()` only redacts literal `HARD_PATTERNS` (and requires 12+ chars after `Bearer `) so normal code prose like `api_key = config[...]` is never mangled into `[REDACTED]`.
+  - Review-only gaps (`secret_suspicious`, `secret_allowlisted`) remain visible in `gaps` without degrading `readiness` to `conditional`.
+- **Redesigned `SKILL.md` and READMEs**: clear 2-workflow decision tree, explicit script path resolution guidance, real Session A → Session B walkthrough, and clean portable relay example without local machine paths.
+
 ## v1.1.0 (2026-09-29)
 
 Protocol 1.1. Package format stays 1.0-compatible.

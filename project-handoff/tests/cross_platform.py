@@ -34,14 +34,14 @@ def main():
             (root / "code.txt").write_bytes(b"working\r\n")
             (root / "中文.bin").write_bytes(bytes(range(256)))
             ctx = Path(tmp) / "context.json"
-            ctx.write_bytes(encoded(context(collect(root)[0]["fingerprint"])))
-            saved = save(root, ctx)
+            ctx.write_bytes(encoded(context(collect(root, mode="full")[0]["fingerprint"])))
+            saved = save(root, ctx, mode="full")
             report = export(saved["snapshot_path"], "source", args.emit)
             report["origin_os"] = platform.system()
         else:
             report = restore(args.archive, root, apply=True)
             _, m, _, saved = verify_snapshot(report["snapshot_path"])
-            capture, _ = collect(root)
+            capture, _ = collect(root, mode="full")
             report["origin_os"] = m["capture_platform"]
             report["target_os"] = platform.system()
             report["fingerprint_equal"] = capture["fingerprint"] == saved["fingerprint"]

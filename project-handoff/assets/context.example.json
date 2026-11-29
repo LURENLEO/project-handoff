@@ -6,7 +6,7 @@
       "kind": "user_message",
       "ref": "Visible fixture request: complete add(a, b) and verify"
     },
-    "observed_at": "2026-09-27T09:31:30.213634+00:00",
+    "observed_at": "2026-11-29T14:50:56.627969+00:00",
     "confidence": "high",
     "original_goal": "Complete add(a, b)",
     "current_goal": "Complete add(a, b) and verify negative operands",
@@ -32,7 +32,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high"
     }
   ],
@@ -44,7 +44,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high",
       "actions": [
         "edit",
@@ -67,7 +67,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high",
       "status": "implemented_unverified",
       "acceptance": [
@@ -102,7 +102,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high",
       "path": "calculator.py",
       "symbol": "add",
@@ -117,7 +117,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high",
       "reason": "Inputs are numbers",
       "alternatives": [
@@ -135,7 +135,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high",
       "result": "not_run",
       "freshness": "unknown",
@@ -171,7 +171,7 @@
         "kind": "user_message",
         "ref": "Visible fixture request: complete add(a, b) and verify"
       },
-      "observed_at": "2026-09-27T09:31:30.213634+00:00",
+      "observed_at": "2026-11-29T14:50:56.627969+00:00",
       "confidence": "high",
       "task_id": "T-1",
       "action": "Read current project instructions, replace calculator.py:add placeholder with numeric addition, then run local unittest",

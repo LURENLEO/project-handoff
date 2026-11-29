@@ -56,10 +56,10 @@ class HandoffTests(unittest.TestCase):
         if commit:
             self.git("commit", "-qm", "Initial fixture")
 
-    def save(self, c=None, **kwargs):
-        c = c or context(collect(self.root)[0]["fingerprint"])
+    def save(self, c=None, mode="full", **kwargs):
+        c = c or context(collect(self.root, mode=mode)[0]["fingerprint"])
         self.context_path.write_bytes(encoded(c))
-        return save(self.root, self.context_path, **kwargs)
+        return save(self.root, self.context_path, mode=mode, **kwargs)
 
     def test_semantic_unknown_and_schema_errors(self):
         c = context()
@@ -332,8 +332,8 @@ class HandoffTests(unittest.TestCase):
         other = self.home / "worktree"
         self.git("worktree", "add", "-q", "-b", "parallel", str(other))
         a = self.save(store=self.home / "shared")
-        self.context_path.write_bytes(encoded(context(collect(other)[0]["fingerprint"])))
-        b = save(other, self.context_path, store=self.home / "shared")
+        self.context_path.write_bytes(encoded(context(collect(other, mode="full")[0]["fingerprint"])))
+        b = save(other, self.context_path, store=self.home / "shared", mode="full")
         self.assertNotEqual(a["current_path"], b["current_path"])
         self.assertEqual(self.git("rev-parse", "HEAD"), run_git(other, "rev-parse", "HEAD").stdout)
 
@@ -367,10 +367,22 @@ class HandoffTests(unittest.TestCase):
         self.put("file.txt", "payload")
         r = self.save()
         snapshot = Path(r["snapshot_path"])
-        payload = next((snapshot / "payload").iterdir())
-        payload.unlink()
+        # Shared object pool: deleting the blob breaks verification with code 3.
+        obj_file = next((p for p in (self.root / ".handoff" / "objects").rglob("*") if p.is_file()))
+        obj_file.unlink()
         with self.assertRaises(HandoffError) as exc:
             verify_snapshot(snapshot)
+        self.assertEqual(exc.exception.code, 3)
+        # Exported/restored inline snapshot: deleting snapshot/payload/<h> also fails with code 3.
+        r2 = self.save(stream="inline-check")
+        archive = self.home / "inline.zip"
+        export(r2["snapshot_path"], "source", archive)
+        restored = self.home / "restored-inline"
+        rr = restore(archive, restored, apply=True)
+        inline_snap = Path(rr["snapshot_path"])
+        next((inline_snap / "payload").iterdir()).unlink()
+        with self.assertRaises(HandoffError) as exc:
+            verify_snapshot(inline_snap)
         self.assertEqual(exc.exception.code, 3)
         r = self.save(stream="another")
         snapshot = Path(r["snapshot_path"])
@@ -421,6 +433,10 @@ class HandoffTests(unittest.TestCase):
         _, m, state, _ = verify_snapshot(r["snapshot_path"])
         jsonschema.validate(state, json.loads((assets / "state.schema.json").read_bytes()))
         jsonschema.validate(m, json.loads((assets / "manifest.schema.json").read_bytes()))
+        rs = save(self.root, raw_context={"goal": "Compact check", "pitfalls": ["Avoid X"], "next_actions": ["Run tests"]}, stream="compact")
+        _, ms, ss, _ = verify_snapshot(rs["snapshot_path"])
+        jsonschema.validate(ss, json.loads((assets / "state.schema.json").read_bytes()))
+        jsonschema.validate(ms, json.loads((assets / "manifest.schema.json").read_bytes()))
 
     def test_real_merge_conflicts_and_submodule_fact_preserved(self):
         self.init_git()
@@ -476,20 +492,34 @@ class HandoffTests(unittest.TestCase):
 
     def test_draft_placeholders_block_save_until_filled(self):
         self.put("code.txt", "data\n")
-        d = draft(self.root, out=str(self.home / "draft.json"))
+        # Full format draft
+        d = draft(self.root, out=str(self.home / "draft-full.json"), fmt="full", mode="full")
         self.assertEqual(d["readiness"], "not_applicable")
         self.assertIn("next_actions", d["todo_domains"])
-        value = json.loads((self.home / "draft.json").read_text(encoding="utf-8"))
+        value = json.loads((self.home / "draft-full.json").read_text(encoding="utf-8"))
         self.assertTrue(any(f["source"]["kind"] == "draft_template" for f in value["next_actions"]))
         with self.assertRaises(HandoffError) as exc:
-            save(self.root, self.home / "draft.json")
+            save(self.root, self.home / "draft-full.json", mode="full")
         self.assertIn("Draft placeholders", str(exc.exception))
         with self.assertRaises(HandoffError):
-            draft(self.root, out=str(self.home / "draft.json"))
+            draft(self.root, out=str(self.home / "draft-full.json"), fmt="full")
         filled = context(d["code_fingerprint"])
         self.context_path.write_bytes(encoded(filled))
-        r = save(self.root, self.context_path)
+        r = save(self.root, self.context_path, mode="full")
         self.assertEqual(r["readiness"], "ready")
+        # Compact format default draft lives inside .handoff/.drafts/ (never breaks fingerprint!)
+        dc = draft(self.root)
+        self.assertIn(".drafts", dc["draft_path"])
+        self.assertTrue(dc["inherited_previous"])
+        with self.assertRaises(HandoffError) as exc:
+            save(self.root, dc["draft_path"])
+        self.assertIn("Draft placeholders", str(exc.exception))
+        compact_doc = json.loads(Path(dc["draft_path"]).read_text(encoding="utf-8"))
+        compact_doc["in_progress"] = ["Finishing code.txt"]
+        compact_doc["next_actions"] = [{"action": "Verify code.txt", "validation": "python -m unittest"}]
+        Path(dc["draft_path"]).write_bytes(encoded(compact_doc))
+        rc = save(self.root, dc["draft_path"])
+        self.assertEqual(rc["readiness"], "ready")
         c = context()
         c["constraints"][0]["statement"] = "TODO: fill me later"
         with self.assertRaises(HandoffError):
@@ -539,17 +569,21 @@ class HandoffTests(unittest.TestCase):
         self.put("code.txt", "data\n")
         r = self.save()
         out = self.home / "HANDOFF.md"
-        payload = report(r["current_path"], out=str(out))[0]
+        payload = report(r["current_path"], out=str(out), lang="zh")[0]
         self.assertEqual(payload["readiness"], "not_applicable")
         text = out.read_text(encoding="utf-8")
         self.assertIn("## 下一步", text)
+        self.assertIn("## 约束与禁忌", text)
         self.assertIn("- [ ]", text)
-        self.assertIn("verify --snapshot", text)
+        self.assertIn("verify --root", text)
         with self.assertRaises(HandoffError):
             report(r["current_path"], out=str(out))
-        _, markdown = report(r["current_path"], stdout=True)
-        self.assertIn("项目交接报告", markdown)
-        self.assertIn(Path(r["snapshot_path"]).name, markdown)
+        _, markdown_en = report(r["current_path"], stdout=True, lang="auto", portable=True)
+        self.assertIn("# Project Handoff Report", markdown_en)
+        self.assertIn("## Next Actions", markdown_en)
+        self.assertIn("## Constraints", markdown_en)
+        self.assertNotIn(str(self.home), markdown_en)
+        self.assertIn(Path(r["snapshot_path"]).name, markdown_en)
 
     def test_doctor_reports_environment_and_store(self):
         d = doctor()
@@ -564,21 +598,136 @@ class HandoffTests(unittest.TestCase):
 
     def test_secret_tiers_and_allowlist(self):
         self.put("soft.txt", "api_key = config['default']\n")
+        self.put(".env.example", "API_KEY=your-key-here\n")
         r = self.save()
         self.assertEqual(r["portability"], "self_contained")
+        # Review-only secret_suspicious must not cause false conditional alert fatigue.
+        self.assertEqual(r["readiness"], "ready")
         _, m, _, capture = verify_snapshot(r["snapshot_path"])
         self.assertTrue(any(g.get("kind") == "secret_suspicious" and g.get("path") == "soft.txt" for g in m["gaps"]))
-        self.assertIn("soft.txt", {x["path"] for x in capture["working"]})
+        working_paths = {x["path"] for x in capture["working"]}
+        self.assertIn("soft.txt", working_paths)
+        self.assertIn(".env.example", working_paths)
         self.put("hard.txt", "token = " + "sk-" + "abcdefgh12345678\n")
+        self.put("tests/fixtures/dummy.pem", "-----BEGIN FAKE KEY-----\nnot-real\n")
         r = self.save(stream="hard")
         self.assertEqual(r["portability"], "local_only")
         store = self.root / ".handoff"
-        (store / "redact.json").write_bytes(encoded(dict(allow_globs=["hard.txt"], strict=False)))
+        (store / "redact.json").write_bytes(encoded(dict(allow_globs=["hard.txt", "tests/fixtures/*.pem"], strict=False)))
         r = self.save(stream="allowed")
         self.assertEqual(r["portability"], "self_contained")
         _, m, _, capture = verify_snapshot(r["snapshot_path"])
-        self.assertIn("hard.txt", {x["path"] for x in capture["working"]})
+        allowed_paths = {x["path"] for x in capture["working"]}
+        self.assertIn("hard.txt", allowed_paths)
+        self.assertIn("tests/fixtures/dummy.pem", allowed_paths)
         self.assertTrue(any(g.get("kind") == "secret_allowlisted" for g in m["gaps"]))
+
+    def test_session_mode_compact_inline_auto_resolve_and_full_resume(self):
+        from handoff import main
+        self.init_git()
+        self.put("CLAUDE.md", "# Project rules\nRun unittest before commit.\n")
+        self.put("calculator.py", "def add(a, b):\n    return a + b  # half tested\n\ndef subtract(a, b):\n    return a - b\n")
+        self.put("scratch.txt", "untracked note\n")
+        # One-command inline save with Chinese prose + pitfalls + verification
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = main([
+                "save", "--root", str(self.root),
+                "--goal", "完成加法实现并修复边界测试",
+                "--done", "已实现 calculator.py:add 主体",
+                "--in-progress", "test_calculator.py 尚未补充负数用例",
+                "--decision", "坚持纯标准库实现",
+                "--pitfall", "不要把输入强转成 float，会破坏大整数精度",
+                "--constraint", "保留 subtract 与 notes.txt 不动",
+                "--next", "补充负数测试并运行 python -m unittest -v",
+                "--verify", "python -m unittest -v",
+            ])
+        self.assertEqual(code, 0)
+        raw_out = buf.getvalue()
+        # UTF-8 Chinese must not be escaped as \uXXXX!
+        self.assertIn("完成加法实现", raw_out)
+        self.assertNotIn("\\u5b8c\\u6210", raw_out)
+        saved = json.loads(raw_out)
+        self.assertEqual(saved["capture_mode"], "session")
+        self.assertEqual(saved["readiness"], "ready")
+        self.assertEqual(saved["portability"], "local_only")
+        self.assertIn("calculator.py", saved["git_summary"]["changed_files"]["unstaged"])
+        self.assertIn("scratch.txt", saved["git_summary"]["changed_files"]["untracked"])
+        self.assertIn("CLAUDE.md", saved["git_summary"]["instruction_files"])
+        # Clean Markdown SUMMARY.md (no raw JSON dump)
+        summary_text = Path(saved["summary_path"]).read_text(encoding="utf-8")
+        self.assertIn("## 避坑记录", summary_text)
+        self.assertIn("不要把输入强转成 float", summary_text)
+        self.assertIn("CLAUDE.md", summary_text)
+        # Session snapshots cleanly refuse cross-machine export with remediation hint
+        with self.assertRaises(HandoffError) as exc:
+            export(root=self.root, mode="source", output=self.home / "nope.zip")
+        self.assertEqual(exc.exception.code, 4)
+        self.assertIn("--mode full", str(exc.exception))
+        # Auto-resolve CURRENT.json without passing --snapshot!
+        resumed = resume(root=self.root, read_only=True)
+        self.assertEqual(resumed["readiness"], "ready")
+        self.assertEqual(resumed["current_goal"], "完成加法实现并修复边界测试")
+        self.assertEqual(len(resumed["pitfalls"]), 1)
+        self.assertEqual(len(resumed["decisions"]), 1)
+        self.assertEqual(len(resumed["constraints"]), 1)
+        self.assertEqual(len(resumed["in_progress"]), 1)
+        self.assertIn("CLAUDE.md", resumed["instruction_files"])
+        self.assertTrue(resumed["drift_summary"]["identical"])
+        # Edit a previously clean tracked file -> session mode still detects drift!
+        self.put("notes.txt", "edited after session save\n")
+        d = diff(root=self.root)
+        self.assertFalse(d["identical"])
+        self.assertIn("notes.txt", d["drift_summary"]["added"])
+        # Second compact save automatically carries forward prior IDs without failing continuity
+        r2 = save(self.root, raw_context={
+            "goal": "完成加法实现并修复边界测试",
+            "done": ["已补充负数测试"],
+            "next_actions": ["运行完整回归测试"],
+        })
+        self.assertEqual(r2["readiness"], "ready")
+        _, _, st2, _ = verify_snapshot(r2["snapshot_path"])
+        self.assertTrue(any("不要把输入强转成 float" in x["statement"] for x in st2["decisions"]))
+        self.assertTrue(any("保留 subtract" in x["statement"] for x in st2["constraints"]))
+
+    def test_prose_soft_secret_not_mangled_in_context(self):
+        self.put("code.txt", "ok\n")
+        r = save(self.root, raw_context={
+            "goal": "Fix auth config parsing",
+            "decisions": ["Read api_key = config['key'] instead of hardcoding; handle password = None cleanly"],
+            "next_actions": ["Add unit test for Bearer header parsing"],
+        })
+        self.assertEqual(r["readiness"], "ready")
+        _, _, st, _ = verify_snapshot(r["snapshot_path"])
+        self.assertIn("api_key = config['key']", st["decisions"][0]["statement"])
+        self.assertIn("Bearer header", st["next_actions"][0]["action"])
+
+    def test_shared_object_dedup_and_gc_prune_chain(self):
+        self.init_git()
+        self.put("big.txt", "unchanged shared content\n" * 50)
+        r1 = self.save(mode="full")
+        self.put("calculator.py", "def add(a, b):\n    return a + b\n")
+        r2 = self.save(mode="full")
+        self.put("calculator.py", "def add(a, b):\n    return int(a) + int(b)\n")
+        r3 = self.save(mode="full")
+        obj_dir = self.root / ".handoff" / "objects"
+        # Shared pool deduplicates unchanged files across all 3 snapshots.
+        objs_before = {p.name for p in obj_dir.rglob("*") if p.is_file()}
+        self.assertTrue(len(objs_before) > 0)
+        # Default gc protects the entire chain -> 0 candidates.
+        g_default = gc(self.root, keep_last=1, dry_run=True)
+        self.assertEqual(len(g_default["candidates"]), 0)
+        # --prune-chain keeps CURRENT (and keep_last=1) and prunes older ancestors + orphaned blobs!
+        g_dry = gc(self.root, keep_last=1, prune_chain=True, dry_run=True)
+        self.assertEqual(len(g_dry["candidates"]), 2)
+        self.assertTrue(g_dry["orphan_objects_count"] >= 1)
+        g_apply = gc(self.root, keep_last=1, prune_chain=True, apply=True)
+        self.assertEqual(len(g_apply["deleted"]), 2)
+        self.assertTrue(len(g_apply["deleted_objects"]) >= 1)
+        # CURRENT snapshot still verifies byte-for-byte after pruning ancestors and orphan objects!
+        verify_snapshot(r3["current_path"])
+        objs_after = {p.name for p in obj_dir.rglob("*") if p.is_file()}
+        self.assertLess(len(objs_after), len(objs_before))
 
     def test_cli_unexpected_error_still_json(self):
         from handoff import main
