@@ -20,10 +20,10 @@ def create(output):
     (project / "test_calculator.py").write_text('import unittest\nfrom calculator import add, subtract\n\nclass ArithmeticTests(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n        self.assertEqual(add(-2, 3), 1)\n        self.assertEqual(add(0, 0), 0)\n    def test_subtract(self):\n        self.assertEqual(subtract(9, 4), 5)\n\nif __name__ == "__main__":\n    unittest.main()\n', encoding="utf-8", newline="\n")
     (project / "notes.txt").write_text("User notes: preserve this file.\n", encoding="utf-8", newline="\n")
     (project / "AGENTS.md").write_text("# Fixture project rules\n\nUse Python standard library only. Preserve subtract and notes.txt.\nChange only calculator.py:add to complete the authorized task.\nRun python -m unittest -v. No network, commits or unrelated edits.\n", encoding="utf-8", newline="\n")
-    c = context(collect(project)[0]["fingerprint"])
+    c = context(collect(project, mode="full")[0]["fingerprint"])
     ctx = output / "context.json"
     ctx.write_bytes(encoded(c))
-    saved = save(project, ctx)
+    saved = save(project, ctx, mode="full")
     exported = export(saved["snapshot_path"], "source", output / "source.zip")
     # A user edit after save tests whether the receiver preserves current work.
     note = b"User notes: preserve this file.\nNew user edit after handoff: keep this sentence.\n"

@@ -67,6 +67,18 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "capture_mode": {
+      "enum": [
+        "session",
+        "full"
+      ]
+    },
+    "payload_storage": {
+      "enum": [
+        "inline",
+        "shared"
+      ]
+    },
     "stability": {
       "enum": [
         "double_checked"
@@ -94,6 +106,32 @@
     },
     "required_capabilities": {
       "type": "array"
+    },
+    "capture_platform": {
+      "type": "string"
+    },
+    "scope": {
+      "type": "string"
+    },
+    "objects": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "size",
+          "sha256"
+        ],
+        "properties": {
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
     },
     "files": {
       "type": "object",

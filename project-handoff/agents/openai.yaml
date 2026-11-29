@@ -1,4 +1,4 @@
 interface:
   display_name: "Project Handoff"
-  short_description: "保存可核验的项目交接包，保留未提交工作并引导下一位 agent 接续开发；支持 quick 一条命令交接与 draft 骨架"
-  default_prompt: "使用 $project-handoff 保存当前项目的交接信息（需要轻量保存可用 quick，需要完整语义请先 draft 再 save），并生成下一位 agent 的接手提示词。"
+  short_description: "一条命令保存或接手项目交接上下文：自动抓取 Git 变更摘要与避坑记忆，支持轻量会话交接与跨机全量无损恢复"
+  default_prompt: "使用 project-handoff 保存当前项目的交接上下文（包含目标、已完成项、进行中位置、关键决策、避坑记录与下一步），并生成给下一位 agent 的接手提示词。"

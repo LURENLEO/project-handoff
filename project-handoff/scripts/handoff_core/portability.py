@@ -1,4 +1,4 @@
-import hashlib
+from copy import deepcopy
 import os
 import shutil
 import stat
@@ -6,9 +6,9 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
-from .common import HandoffError, MAX_FILE, MAX_FILES, MAX_TOTAL, REVIEW_GAPS, VERSION, digest, encoded, no_links, read_json, replace, result, run_git, safe_path, safe_source_path, write_bytes
-from .store import locate
-from .validate import verify_snapshot
+from .common import HandoffError, MAX_FILE, MAX_FILES, MAX_TOTAL, REVIEW_GAPS, VERSION, digest, encoded, find_store_dir, no_links, read_json, replace, result, run_git, safe_path, safe_source_path, write_bytes
+from .store import resolve_entry
+from .validate import payload_path, verify_snapshot
 
 
 def blockers(capture):
@@ -16,44 +16,86 @@ def blockers(capture):
     found += [g for g in capture["gaps"] if g.get("kind") not in REVIEW_GAPS]
     git = capture["git"]
     if git and git.get("object_format") != "sha1":
-        found.append({"reason": "Git SHA-256 restoration not supported in 1.0"})
+        found.append({"reason": "Git SHA-256 restoration not supported in 1.x"})
     if git and git.get("head") and git["head"] not in capture["objects"]:
         found.append({"reason": "HEAD object was excluded"})
     return found
 
 
-def export(snapshot, mode, output):
-    path, m, state, capture = verify_snapshot(snapshot)
+def export(snapshot=None, mode="source", output="", root=".", store=None, stream="default"):
+    entry = resolve_entry(snapshot=snapshot, root=root, store=store, stream=stream)
+    path, m, state, capture = verify_snapshot(entry)
+    capture_mode = m.get("capture_mode") or capture.get("capture_mode") or "full"
+    if capture_mode == "session":
+        raise HandoffError(
+            "Lightweight 'session' snapshots only capture uncommitted changes and cannot be exported; "
+            "run save --mode full (or quick --mode full) before exporting a portable archive",
+            4,
+        )
     output = no_links(Path(output).absolute())
     if output.exists() or output.is_relative_to(path):
         raise HandoffError("Export requires a new file outside the immutable snapshot", 4)
     blocked = blockers(capture) + [g for g in m["gaps"] if g.get("kind") in ("missing_asset", "asset_changed")]
     if mode == "baseline" and not capture["git"]:
         raise HandoffError("Baseline mode requires Git; use source mode", 4)
-    # Retain the immutable snapshot verbatim in both modes. Baseline mode intentionally
-    # declares a prerequisite and verifies it during restore; source mode needs none.
-    envelope = dict(schema_version=VERSION, mode=mode, manifest_sha256=digest((path / "manifest.json").read_bytes()),
-                    baseline=capture["git"]["head"] if capture["git"] else None,
-                    restore_supported=not blocked, blockers=blocked,
-                    portability="local_only" if blocked else "portable_with_prerequisites" if mode == "baseline" else "self_contained")
+
+    payload_storage = m.get("payload_storage", "inline")
+    objects_dir = None
+    if payload_storage == "shared":
+        store_dir = find_store_dir(path)
+        if m.get("objects") and not store_dir:
+            raise HandoffError("Shared object store missing", 3)
+        if store_dir:
+            objects_dir = no_links(store_dir / "objects")
+
+    # Exported archives are always self-contained inline snapshots so they verify and restore
+    # cleanly on any isolated machine without external object-pool dependencies.
+    export_manifest = deepcopy(m)
+    inline_blobs = {}
+    if payload_storage == "shared":
+        export_manifest["payload_storage"] = "inline"
+        export_manifest.pop("objects", None)
+        for h in sorted(m.get("objects", {})):
+            data = payload_path(path, h, "shared", objects_dir).read_bytes()
+            name = "payload/" + h
+            inline_blobs[name] = data
+            export_manifest["files"][name] = dict(
+                size=len(data), sha256=h, purpose="source_payload",
+                type="file", mode="0644", encoding="binary", original=True,
+            )
+        manifest_bytes = encoded(export_manifest)
+    else:
+        manifest_bytes = (path / "manifest.json").read_bytes()
+
+    envelope = dict(
+        schema_version=VERSION, mode=mode, manifest_sha256=digest(manifest_bytes),
+        baseline=capture["git"]["head"] if capture["git"] else None,
+        restore_supported=not blocked, blockers=blocked,
+        portability="local_only" if blocked else "portable_with_prerequisites" if mode == "baseline" else "self_contained",
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.parent / ("." + output.name + "." + uuid.uuid4().hex)
     try:
         # Stored entries cannot make our own valid export fail bomb-ratio checks.
         with zipfile.ZipFile(temp, "x", zipfile.ZIP_STORED) as archive:
             archive.writestr("EXPORT.json", encoded(envelope))
-            for name in ["manifest.json", *m["files"]]:
+            archive.writestr("snapshot/manifest.json", manifest_bytes)
+            for name in m["files"]:
                 archive.writestr("snapshot/" + name, (path / name).read_bytes())
+            for name, data in inline_blobs.items():
+                archive.writestr("snapshot/" + name, data)
         with temp.open("r+b") as f:
             os.fsync(f.fileno())
         replace(temp, output)
     finally:
         if temp.exists():
             temp.unlink()
-    return result("export", integrity="valid", readiness=m["readiness"], portability=envelope["portability"],
-                  snapshot_path=str(path), archive_path=str(output), archive_sha256=digest(output.read_bytes()),
-                  gaps=blocked, restore_supported=not blocked,
-                  warnings=["Baseline mode retains full snapshot payloads for auditability; it is not a minimal delta"] if mode == "baseline" else [])
+    return result(
+        "export", integrity="valid", readiness=m["readiness"], portability=envelope["portability"],
+        snapshot_path=str(path), archive_path=str(output), archive_sha256=digest(output.read_bytes()),
+        gaps=blocked, restore_supported=not blocked,
+        warnings=["Baseline mode retains full snapshot payloads for auditability; it is not a minimal delta"] if mode == "baseline" else [],
+    )
 
 
 def unpack(archive_path, destination):
@@ -221,7 +263,6 @@ def restore(archive, target, apply=False, baseline=None):
         try:
             materialize(snapshot, capture, staging)
             # Register identity at the final root, not the temporary staging path.
-            from .common import now
             identity = m["identity"]
             wid = "w-" + uuid.uuid4().hex[:12]
             store = staging / ".handoff"

@@ -1,7 +1,11 @@
 import hashlib
 from pathlib import Path
-from .common import HandoffError, MAX_FILE, MAX_FILES, MAX_TOTAL, digest, read_json, safe_path, safe_source_path, version, no_links
+from .common import HandoffError, MAX_FILE, MAX_FILES, MAX_TOTAL, digest, find_store_dir, no_links, read_json, safe_path, safe_source_path, version
 from .context import validate_context
+
+
+def is_hex64(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
 def resolve_snapshot(path):
@@ -17,6 +21,19 @@ def resolve_snapshot(path):
         expected = pointer.get("manifest_sha256")
         path = no_links(path.parent / "snapshots" / sid)
     return path, expected
+
+
+def payload_path(snapshot_path, payload_hash, payload_storage="inline", objects_dir=None):
+    if not is_hex64(payload_hash):
+        raise HandoffError("Invalid payload reference", 3)
+    if payload_storage == "shared":
+        if objects_dir is None:
+            store_dir = find_store_dir(snapshot_path)
+            if not store_dir:
+                raise HandoffError("Shared object store missing", 3)
+            objects_dir = no_links(store_dir / "objects")
+        return no_links(objects_dir / payload_hash[:2] / payload_hash)
+    return no_links(Path(snapshot_path) / "payload" / payload_hash)
 
 
 def verify_snapshot(path):
@@ -40,6 +57,12 @@ def verify_snapshot(path):
                 raise HandoffError("Identity IDs must be single components", 3)
         if m["stability"] != "double_checked" or m["readiness"] not in ("ready", "conditional", "blocked") or m["portability"] not in ("local_only", "portable_with_prerequisites", "self_contained"):
             raise HandoffError("Invalid capability declaration", 3)
+        capture_mode = m.get("capture_mode", "full")
+        if capture_mode not in ("session", "full"):
+            raise HandoffError("Unsupported capture mode", 7)
+        payload_storage = m.get("payload_storage", "inline")
+        if payload_storage not in ("inline", "shared"):
+            raise HandoffError("Unsupported payload storage mode", 7)
         if not isinstance(m["files"], dict) or len(m["files"]) > MAX_FILES:
             raise HandoffError("Invalid file table", 3)
         required = {"state.json", "SUMMARY.md", "NEXT_AGENT.md", "evidence/capture.json"}
@@ -63,6 +86,36 @@ def verify_snapshot(path):
         actual = {p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file() or p.is_symlink()}
         if actual != set(m["files"]) | {"manifest.json"}:
             raise HandoffError("Unexpected unlisted package files", 3)
+
+        objects_dir = None
+        shared_objects = {}
+        if payload_storage == "shared":
+            shared_objects = m.get("objects")
+            if not isinstance(shared_objects, dict) or len(shared_objects) > MAX_FILES:
+                raise HandoffError("Invalid shared object table", 3)
+            if shared_objects:
+                store_dir = find_store_dir(path)
+                if not store_dir:
+                    raise HandoffError("Shared object store missing", 3)
+                objects_dir = no_links(store_dir / "objects")
+            for h, entry in shared_objects.items():
+                if not is_hex64(h) or not isinstance(entry, dict) or entry.get("sha256") != h:
+                    raise HandoffError("Invalid shared object entry", 3)
+                p = no_links(objects_dir / h[:2] / h)
+                if not p.is_file():
+                    raise HandoffError("Shared payload object missing", 3)
+                size = p.stat().st_size
+                total += size
+                if size > MAX_FILE or total > MAX_TOTAL or size != entry.get("size"):
+                    raise HandoffError("Shared payload size mismatch/limit", 3)
+                if digest(p.read_bytes()) != h:
+                    raise HandoffError("Shared payload hash mismatch", 3)
+
+        def lookup_payload(h):
+            if payload_storage == "shared":
+                return shared_objects.get(h)
+            return m["files"].get("payload/" + h)
+
         state = read_json(path / "state.json")
         try:
             validate_context(state)
@@ -96,27 +149,29 @@ def verify_snapshot(path):
                     refs.append(item["payload"])
                     if layer in ("baseline", "index") and capture["objects"].get(item.get("oid"), {}).get("payload") != item["payload"]:
                         raise HandoffError("Git layer/object reference mismatch", 3)
-                    if layer == "working" and m["files"].get("payload/" + item["payload"], {}).get("size") != item.get("size"):
-                        raise HandoffError("Working payload size mismatch", 3)
+                    if layer == "working":
+                        meta = lookup_payload(item["payload"])
+                        if not meta or meta.get("size") != item.get("size"):
+                            raise HandoffError("Working payload size mismatch", 3)
                 if item.get("mode") not in (None, "100644", "100755", "120000", "160000"):
                     raise HandoffError("Unsupported file mode", 7)
         for oid, item in capture.get("objects", {}).items():
             h = item["payload"]
             refs.append(h)
-            if not isinstance(h, str) or len(h) != 64 or any(x not in "0123456789abcdef" for x in h):
+            if not is_hex64(h):
                 raise HandoffError("Invalid object payload reference", 3)
             if item["type"] not in ("blob", "tree", "commit"):
                 raise HandoffError("Unsupported Git object type", 7)
-            data = (path / "payload" / h).read_bytes() if len(h) == 64 and all(x in "0123456789abcdef" for x in h) else b""
+            data = payload_path(path, h, payload_storage, objects_dir).read_bytes()
             object_data = (item["type"] + " " + str(len(data))).encode() + b"\0" + data
             algorithm = hashlib.sha256 if len(oid) == 64 else hashlib.sha1
             if algorithm(object_data).hexdigest() != oid:
                 raise HandoffError("Git object hash mismatch", 3)
         for ref in refs:
-            if not isinstance(ref, str) or len(ref) != 64 or any(c not in "0123456789abcdef" for c in ref):
+            if not is_hex64(ref):
                 raise HandoffError("Invalid payload reference", 3)
-            name = "payload/" + ref
-            if name not in m["files"] or m["files"][name]["sha256"] != ref:
+            meta = lookup_payload(ref)
+            if not meta or meta.get("sha256") != ref:
                 raise HandoffError("Broken payload reference", 3)
         return path, m, state, capture
     except (FileNotFoundError, KeyError, TypeError, ValueError) as exc:

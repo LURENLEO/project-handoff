@@ -1,48 +1,66 @@
-# 项目交接报告
+# Project Handoff Report
 
-- 项目目标：Complete add(a, b) and verify negative operands
-- 快照：20260927T093954Z-b3324432
-- 采集时间：2026-09-27T09:39:54.553673+00:00；代码指纹：d137466fc53334bb…
-- 已核验 manifest 与全部载荷哈希；接续：ready；携带：self_contained
+- Goal: Complete add(a, b) and verify negative operands
+- Original goal: Complete add(a, b)
+- Snapshot: 20261129T144616Z-41d9c1fc
+- Capture mode: `full`; Captured: 2026-11-29T14:46:16.788759+00:00; Fingerprint: `e3b0de6bf764a09b`
+- Status: integrity=`verified`; readiness=`ready`; portability=`self_contained`
+- Project rules: `AGENTS.md`
 
-## 工作项
+## Scope & Acceptance
 
-| ID | 状态 | 说明 |
-|---|---|---|
-| T-1 | implemented_unverified | Implement add |
+- **Acceptance**: add(2, 3) == 5; add(-2, 3) == 1; Existing subtract function remains unchanged
+- **Scope**: `calculator.py`, `test_calculator.py`
+- **Non-goals**: No dependencies, remote actions or broad refactoring
 
-## 进行中
+## Constraints
 
-- calculator.py:add still returns None; replace only its body
+- Preserve subtract(a, b) and the user's notes.txt
 
-## 决策
+## Authorization
 
-- Use Python arithmetic; no conversion or extra libraries
+- May edit calculator.py and run local unittest; no network or commits
 
-## 下一步
+## In Progress
+
+- calculator.py:add still returns None; replace only its body (`calculator.py:add`)
+
+## Next Actions
 
 - [ ] Read current project instructions, replace calculator.py:add placeholder with numeric addition, then run local unittest
-  - 前提：Verify package and compare current files；Preserve user's notes.txt changes
-  - 验证：python -m unittest -v
-  - 失败时：Record failing assertion and investigate add; preserve existing user changes
+  - Files: `calculator.py:add`
+  - Preconditions: Verify package and compare current files; Preserve user's notes.txt changes
+  - Expected: All arithmetic tests pass and subtract/notes remain unchanged
+  - Validation: `python -m unittest -v`
+  - On failure: Record failing assertion and investigate add; preserve existing user changes
 
-## 验证
+## Decisions
 
-- [not_run/unknown] Tests have not been run after placeholder work（python -m unittest -v）
+- Use Python arithmetic; no conversion or extra libraries (Reason: Inputs are numbers; Rejected alternatives: String conversion rejected: changes semantics)
 
-## 缺口
+## Work Items
 
-（无记录）
+| ID | Status | Statement |
+|---|---|---|
+| T-1 | `implemented_unverified` | Implement add |
 
-## 如何接续
+## Validation
+
+- [`not_run/unknown`] Tests have not been run after placeholder work (`python -m unittest -v`)
+
+## Gaps & Risks
+
+(none)
+
+## How to Resume
 
 ```text
-python <trusted-skill>/scripts/handoff.py verify --snapshot C:\Users\ASUS\AppData\Local\Temp\relay-demo\snapshot
-python <trusted-skill>/scripts/handoff.py diff --snapshot C:\Users\ASUS\AppData\Local\Temp\relay-demo\snapshot --root <project>
-python <trusted-skill>/scripts/handoff.py resume --snapshot C:\Users\ASUS\AppData\Local\Temp\relay-demo\snapshot --root <project>
+python <skill>/scripts/handoff.py resume --root <project>
+python <skill>/scripts/handoff.py diff --root <project>
+python <skill>/scripts/handoff.py verify --root <project>
 ```
-未安装本 Skill 时，按包内 NEXT_AGENT.md 的手动顺序核验。
+Without this Skill installed, follow the manual verification steps in NEXT_AGENT.md.
 
 ---
 
-本报告由 state.json 确定性渲染，不含新授权；当前用户指令与 AGENTS.md 优先。
+Deterministic render from state.json; grants no new authority. Current user instructions and project rules take precedence.

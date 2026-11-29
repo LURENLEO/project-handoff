@@ -1,0 +1,60 @@
+{
+  "goal": "Complete add(a, b) and verify negative operands",
+  "original_goal": "Complete add(a, b)",
+  "acceptance": [
+    "add(2, 3) == 5",
+    "add(-2, 3) == 1",
+    "Existing subtract function remains unchanged"
+  ],
+  "scope": [
+    "calculator.py",
+    "test_calculator.py"
+  ],
+  "non_goals": [
+    "No dependencies, remote actions or broad refactoring"
+  ],
+  "constraints": [
+    "Preserve subtract(a, b) and the user's notes.txt"
+  ],
+  "authorization": [
+    "May edit calculator.py and run local unittest; no network or commits"
+  ],
+  "done": [
+    "Function signature and docstring exist in calculator.py"
+  ],
+  "in_progress": [
+    "calculator.py:add still returns None; replace only its body"
+  ],
+  "decisions": [
+    {
+      "statement": "Use Python arithmetic; no conversion or extra libraries",
+      "reason": "Inputs are numbers",
+      "alternatives": [
+        "String conversion rejected"
+      ]
+    }
+  ],
+  "pitfalls": [
+    "Do not coerce inputs via str()/float(); changes integer arithmetic semantics"
+  ],
+  "next_actions": [
+    {
+      "action": "Replace calculator.py:add placeholder with `return a + b` and run unittest",
+      "files": [
+        "calculator.py:add",
+        "test_calculator.py"
+      ],
+      "validation": "python -m unittest -v",
+      "expected_result": "All arithmetic tests pass and subtract/notes remain unchanged",
+      "on_failure": "Inspect failing assertion and preserve existing user changes"
+    }
+  ],
+  "validation": [
+    {
+      "command": "python -m unittest -v",
+      "result": "not_run",
+      "summary": "Tests have not been run after placeholder work"
+    }
+  ],
+  "gaps": []
+}
